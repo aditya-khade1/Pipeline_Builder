@@ -1,0 +1,54 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      FLOWPILOT_DATABASE_URL: ${FLOWPILOT_DATABASE_URL:-sqlite:////data/flowpilot.db}
+      FLOWPILOT_JWT_SECRET: ${FLOWPILOT_JWT_SECRET:-}
+      FLOWPILOT_AI_PROVIDER: ${FLOWPILOT_AI_PROVIDER:-mock}
+      FLOWPILOT_GEMINI_MODEL: ${FLOWPILOT_GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      FLOWPILOT_HTTP_ALLOWLIST: ${FLOWPILOT_HTTP_ALLOWLIST:-}
+    volumes:
+      - flowpilot-data:/data
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: flowpilot
+      POSTGRES_USER: ${POSTGRES_USER:-flowpilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before using the postgres profile}
+    ports:
+      - "5433:5432"
+    volumes:
+      - flowpilot-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d flowpilot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  flowpilot-data:
+  flowpilot-postgres:

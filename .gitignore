@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+backend/flowpilot.db
+backend/flowpilot.db-*
+.venv/
+venv/
+node_modules/
+frontend/build/
+.env
+.env.*
+!.env.example
+!.env.template

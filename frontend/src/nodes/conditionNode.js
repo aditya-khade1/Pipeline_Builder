@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { BaseNode, NodeLabel, NodeInput, makeHandleId } from './BaseNode';
+import { useNodeField } from './useNodeField';
 
 export const ConditionNode = ({ id, data }) => {
-  const [expr, setExpr] = useState(data?.expression || 'score > 0.5');
+  const [expr, setExpr] = useNodeField(id, data, 'expression', 'score > 0.5');
 
   return (
     <BaseNode
@@ -18,7 +18,7 @@ export const ConditionNode = ({ id, data }) => {
     >
       <NodeLabel htmlFor={`${id}-expr`}>
         Expression
-        <NodeInput id={`${id}-expr`} value={expr} onChange={(e) => setExpr(e.target.value)} />
+        <NodeInput id={`${id}-expr`} value={expr} onChange={setExpr} />
       </NodeLabel>
     </BaseNode>
   );
