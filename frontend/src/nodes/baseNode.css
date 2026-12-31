@@ -17,6 +17,8 @@
 .vs-node--delay { border-color: #64748b; }
 .vs-node--condition { border-color: #ec4899; }
 .vs-node--merge { border-color: #14b8a6; }
+.vs-node--approval { border-color: #eab858; }
+.vs-node--email { border-color: #5b9be8; }
 
 .vs-node__head {
   border-bottom: 1px solid #2f3a52;

@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { BaseNode, NodeLabel, NodeInput, NodeSelect, makeHandleId } from './BaseNode';
+import { useNodeField } from './useNodeField';
 
 export const ApiNode = ({ id, data }) => {
-  const [url, setUrl] = useState(data?.url || 'https://api.example.com');
-  const [method, setMethod] = useState(data?.method || 'GET');
+  const [url, setUrl] = useNodeField(id, data, 'url', 'https://api.example.com');
+  const [method, setMethod] = useNodeField(id, data, 'method', 'GET');
 
   return (
     <BaseNode
@@ -22,7 +22,7 @@ export const ApiNode = ({ id, data }) => {
         <NodeSelect
           id={`${id}-method`}
           value={method}
-          onChange={(e) => setMethod(e.target.value)}
+          onChange={setMethod}
           options={[
             { value: 'GET', label: 'GET' },
             { value: 'POST', label: 'POST' },
@@ -32,7 +32,7 @@ export const ApiNode = ({ id, data }) => {
       </NodeLabel>
       <NodeLabel htmlFor={`${id}-url`}>
         URL
-        <NodeInput id={`${id}-url`} value={url} onChange={(e) => setUrl(e.target.value)} />
+        <NodeInput id={`${id}-url`} value={url} onChange={setUrl} />
       </NodeLabel>
     </BaseNode>
   );

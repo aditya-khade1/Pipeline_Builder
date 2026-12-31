@@ -11,6 +11,11 @@ import { ApiNode } from './nodes/apiNode';
 import { DelayNode } from './nodes/delayNode';
 import { ConditionNode } from './nodes/conditionNode';
 import { MergeNode } from './nodes/mergeNode';
+import { ApprovalNode } from './nodes/approvalNode';
+import { EmailNode } from './nodes/emailNode';
+import { WebsiteMonitorNode } from './nodes/websiteMonitorNode';
+import { InvoiceProcessorNode } from './nodes/invoiceProcessorNode';
+import { canConnectWithoutCycle } from './graph';
 
 import 'reactflow/dist/style.css';
 
@@ -27,6 +32,10 @@ const nodeTypes = {
   delay: DelayNode,
   condition: ConditionNode,
   merge: MergeNode,
+  approval: ApprovalNode,
+  email: EmailNode,
+  websiteMonitor: WebsiteMonitorNode,
+  invoiceProcessor: InvoiceProcessorNode,
 };
 
 const selector = (state) => ({
@@ -51,6 +60,10 @@ export const PipelineUI = () => {
     onEdgesChange,
     onConnect,
   } = useStore(selector, shallow);
+  const isValidConnection = useCallback(
+    (connection) => canConnectWithoutCycle(connection.source, connection.target, edges),
+    [edges]
+  );
 
   const onDrop = useCallback(
     (event) => {
@@ -59,7 +72,12 @@ export const PipelineUI = () => {
       const raw = event.dataTransfer.getData('application/reactflow');
       if (!raw || !reactFlowInstance || !reactFlowWrapper.current) return;
 
-      const appData = JSON.parse(raw);
+      let appData;
+      try {
+        appData = JSON.parse(raw);
+      } catch {
+        return;
+      }
       const type = appData?.nodeType;
       if (!type) return;
 
@@ -93,6 +111,7 @@ export const PipelineUI = () => {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        isValidConnection={isValidConnection}
         onDrop={onDrop}
         onDragOver={onDragOver}
         onInit={setReactFlowInstance}

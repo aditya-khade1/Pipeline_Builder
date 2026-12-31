@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { BaseNode, NodeLabel, NodeInput, NodeSelect, makeHandleId } from './BaseNode';
+import { useNodeField } from './useNodeField';
 
 export const InputNode = ({ id, data }) => {
-  const [name, setName] = useState(data?.inputName || id.replace('customInput-', 'input_'));
-  const [inputType, setInputType] = useState(data?.inputType || 'Text');
+  const [name, setName] = useNodeField(id, data, 'inputName', id.replace('customInput-', 'input_'));
+  const [inputType, setInputType] = useNodeField(id, data, 'inputType', 'Text');
 
   return (
     <BaseNode
@@ -15,14 +15,14 @@ export const InputNode = ({ id, data }) => {
     >
       <NodeLabel htmlFor={`${id}-name`}>
         Name
-        <NodeInput id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} />
+        <NodeInput id={`${id}-name`} value={name} onChange={setName} />
       </NodeLabel>
       <NodeLabel htmlFor={`${id}-type`}>
         Type
         <NodeSelect
           id={`${id}-type`}
           value={inputType}
-          onChange={(e) => setInputType(e.target.value)}
+          onChange={setInputType}
           options={[
             { value: 'Text', label: 'Text' },
             { value: 'File', label: 'File' },

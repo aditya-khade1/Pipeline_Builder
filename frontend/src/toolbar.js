@@ -1,25 +1,28 @@
 import { DraggableNode } from './draggableNode';
 
 const items = [
-  { type: 'customInput', label: 'Input', tone: 'input' },
-  { type: 'llm', label: 'LLM', tone: 'llm' },
-  { type: 'customOutput', label: 'Output', tone: 'output' },
-  { type: 'text', label: 'Text', tone: 'text' },
-  { type: 'filter', label: 'Filter', tone: 'filter' },
-  { type: 'api', label: 'API', tone: 'api' },
+  { type: 'customInput', label: 'Manual trigger', tone: 'input' },
+  { type: 'text', label: 'Text input', tone: 'text' },
+  { type: 'llm', label: 'AI agent', tone: 'llm' },
+  { type: 'api', label: 'HTTP request', tone: 'api' },
+  { type: 'websiteMonitor', label: 'Web monitor', tone: 'api' },
+  { type: 'invoiceProcessor', label: 'Invoice PDF', tone: 'filter' },
+  { type: 'condition', label: 'If / else', tone: 'condition' },
+  { type: 'filter', label: 'Transform', tone: 'filter' },
   { type: 'delay', label: 'Delay', tone: 'delay' },
-  { type: 'condition', label: 'Condition', tone: 'condition' },
-  { type: 'merge', label: 'Merge', tone: 'merge' },
+  { type: 'approval', label: 'Approval', tone: 'approval' },
+  { type: 'email', label: 'Email draft', tone: 'email' },
+  { type: 'customOutput', label: 'Output', tone: 'output' },
 ];
 
 export const PipelineToolbar = () => {
   return (
     <header className="toolbar">
       <div className="toolbar__brand">
-        <span className="toolbar__logo">VS</span>
+        <span className="toolbar__logo">F</span>
         <div>
-          <h1 className="toolbar__title">Pipeline Builder</h1>
-          <p className="toolbar__subtitle">Drag nodes onto the canvas</p>
+          <h1 className="toolbar__title">FlowPilot</h1>
+          <p className="toolbar__subtitle">Drag steps onto the canvas</p>
         </div>
       </div>
 

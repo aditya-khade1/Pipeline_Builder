@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { BaseNode, NodeLabel, NodeSelect, makeHandleId } from './BaseNode';
+import { useNodeField } from './useNodeField';
 
 export const MergeNode = ({ id, data }) => {
-  const [mode, setMode] = useState(data?.mode || 'concat');
+  const [mode, setMode] = useNodeField(id, data, 'mode', 'concat');
 
   return (
     <BaseNode
@@ -21,7 +21,7 @@ export const MergeNode = ({ id, data }) => {
         <NodeSelect
           id={`${id}-mode`}
           value={mode}
-          onChange={(e) => setMode(e.target.value)}
+          onChange={setMode}
           options={[
             { value: 'concat', label: 'Concatenate' },
             { value: 'zip', label: 'Zip' },

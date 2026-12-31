@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { BaseNode, NodeLabel, NodeInput, makeHandleId } from './BaseNode';
+import { useNodeField } from './useNodeField';
 
 export const DelayNode = ({ id, data }) => {
-  const [seconds, setSeconds] = useState(data?.seconds || '2');
+  const [seconds, setSeconds] = useNodeField(id, data, 'seconds', '2');
 
   return (
     <BaseNode
@@ -21,7 +21,7 @@ export const DelayNode = ({ id, data }) => {
           id={`${id}-seconds`}
           type="number"
           value={seconds}
-          onChange={(e) => setSeconds(e.target.value)}
+          onChange={setSeconds}
         />
       </NodeLabel>
     </BaseNode>
