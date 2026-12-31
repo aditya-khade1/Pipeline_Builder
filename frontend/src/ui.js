@@ -13,6 +13,8 @@ import { ConditionNode } from './nodes/conditionNode';
 import { MergeNode } from './nodes/mergeNode';
 import { ApprovalNode } from './nodes/approvalNode';
 import { EmailNode } from './nodes/emailNode';
+import { WebsiteMonitorNode } from './nodes/websiteMonitorNode';
+import { InvoiceProcessorNode } from './nodes/invoiceProcessorNode';
 import { canConnectWithoutCycle } from './graph';
 
 import 'reactflow/dist/style.css';
@@ -32,6 +34,8 @@ const nodeTypes = {
   merge: MergeNode,
   approval: ApprovalNode,
   email: EmailNode,
+  websiteMonitor: WebsiteMonitorNode,
+  invoiceProcessor: InvoiceProcessorNode,
 };
 
 const selector = (state) => ({

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { clearSession, request, signIn, signOut } from './api';
+import { clearSession, downloadFile, request, signIn, signOut } from './api';
 import { Editor } from './Editor';
+import { LeadQualificationDashboard, extractLeadQualification } from './LeadQualificationDashboard';
+import { EmailDraftCard, extractEmailDraft } from './EmailDraftCard';
+import { WebsiteMonitorDashboard, extractWebsiteMonitor } from './WebsiteMonitorDashboard';
+import { InvoiceProcessingDashboard, extractInvoiceResult } from './InvoiceProcessingDashboard';
 
 const pages = [
   { id: 'overview', label: 'Overview', icon: '◫' },
@@ -114,10 +118,15 @@ function App() {
 
   const startRun = async (workflow) => {
     try {
+      const leadNode = (workflow.nodes || []).find((node) => node.type === 'llm' && node.data?.task === 'lead_qualification');
+      const inputNode = (workflow.nodes || []).find((node) => node.type === 'customInput');
+      const payloadInput = leadNode
+        ? { lead: inputNode?.data?.sampleValue || '' }
+        : { input: 'A sample request from the FlowPilot dashboard.' };
       const saved = await request(`/workflows/${workflow.id}/run`, {
         method: 'POST',
         headers: { 'Idempotency-Key': `dashboard-${workflow.id}-${Date.now()}` },
-        body: JSON.stringify({ input: { input: 'A sample request from the FlowPilot dashboard.' } }),
+        body: JSON.stringify({ input: payloadInput }),
       });
       setPage('activity');
       notify(`Execution ${saved.status}.`);
@@ -261,7 +270,7 @@ function App() {
             />
           )}
           {page === 'templates' && <TemplateList templates={templates} onUse={createWorkflow} />}
-          {page === 'activity' && <ActivityList executions={executions} workflows={workflows} loading={loading} onRefresh={refreshData} />}
+          {page === 'activity' && <ActivityList executions={executions} workflows={workflows} loading={loading} onRefresh={refreshData} notify={notify} />}
         </section>
       </main>
       {profileOpen && (
@@ -419,32 +428,164 @@ function WorkflowList({ workflows, search, setSearch, loading, onCreate, onOpen,
 }
 
 function TemplateList({ templates, onUse }) {
+  const templateModeLabel = (template) => {
+    const types = new Set((template.nodes || []).map((n) => n.type));
+    if (types.has('websiteMonitor')) return 'Live HTTP monitor';
+    if (types.has('invoiceProcessor')) return 'PyMuPDF parser';
+    const tasks = new Set((template.nodes || []).filter((n) => n.type === 'llm').map((n) => n.data?.task));
+    if (tasks.has('email_draft')) return 'Template-based';
+    if (tasks.has('resume_analysis') || tasks.has('lead_qualification')) return 'Rule-based';
+    return 'AI assisted';
+  };
   return (
     <>
-      <div className="page-heading"><div><span className="eyebrow">STARTER FLOWS</span><h1>Workflow templates</h1><p>Ready-to-run examples with sample data and simulated actions.</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">STARTER FLOWS</span><h1>Workflow templates</h1><p>Ready-to-run examples with sample data and transparent workflows.</p></div></div>
       <div className="template-grid">{templates.map((template, index) => (
         <article className="template-card" key={template.slug}>
           <div className={`template-art template-art--${index % 5}`}><span>{['✦', '◈', '⌁', '✉', '▤'][index % 5]}</span><div className="template-art__nodes"><i /><i /><i /></div></div>
-          <div className="template-card__body"><span className="template-tag">{template.nodes.length} steps · AI assisted</span><h2>{template.name}</h2><p>{template.description}</p><button className="button button--quiet template-use" type="button" onClick={() => onUse(template)}>Use template <span>→</span></button></div>
+          <div className="template-card__body"><span className="template-tag">{template.nodes.length} steps · {templateModeLabel(template)}</span><h2>{template.name}</h2><p>{template.description}</p><button className="button button--quiet template-use" type="button" onClick={() => onUse(template)}>Use template <span>→</span></button></div>
         </article>
       ))}</div>
     </>
   );
 }
 
-function ActivityList({ executions, workflows, loading, onRefresh }) {
+function ActivityList({ executions, workflows, loading, onRefresh, notify }) {
+  const [expandedId, setExpandedId] = useState(null);
+  const hasLeadRuns = executions.some((run) => Boolean(extractLeadQualification(run.output)));
+
+  const exportAllLeads = async () => {
+    try {
+      await downloadFile('/executions/leads/export.csv', 'flowpilot-lead-qualifications.csv');
+      notify?.('Lead qualifications exported to CSV.');
+    } catch (error) {
+      notify?.(error.message, 'error');
+    }
+  };
+
   return (
     <>
-      <div className="page-heading"><div><span className="eyebrow">OBSERVABILITY</span><h1>Execution history</h1><p>Inspect recent runs and simulated node outputs.</p></div><button className="button button--quiet" type="button" onClick={onRefresh}>↻ Refresh</button></div>
+      <div className="page-heading">
+        <div><span className="eyebrow">OBSERVABILITY</span><h1>Execution history</h1><p>Inspect recent runs, rule-based lead qualifications, and node outputs.</p></div>
+        <div className="activity-header-actions">
+          {hasLeadRuns && (
+            <button className="button button--primary" type="button" onClick={exportAllLeads}>Export leads CSV</button>
+          )}
+          <button className="button button--quiet" type="button" onClick={onRefresh}>↻ Refresh</button>
+        </div>
+      </div>
       <section className="panel activity-panel">
-        {loading && executions.length === 0 ? <SkeletonRows /> : executions.length ? executions.map((run) => (
-          <article className="activity-row" key={run.id}>
-            <span className={`activity-icon activity-icon--${run.status}`}>{run.status === 'succeeded' ? '✓' : run.status === 'failed' ? '!' : '◷'}</span>
-            <div className="activity-main"><strong>{run.workflow_name || workflows.find((item) => item.id === run.workflow_id)?.name || 'Workflow'}</strong><span>Run #{run.id} · {formatDate(run.created_at)}</span>{run.error && <small className="error-text">{run.error}</small>}</div>
-            <span className={`status-pill status-pill--${run.status}`}>{run.status}</span>
-            <span className="activity-duration">{run.duration_ms == null ? '—' : `${run.duration_ms} ms`}</span>
-          </article>
-        )) : <EmptyState title="Nothing has run yet" body="Run a workflow to see its status and node-level execution history." />}
+        {loading && executions.length === 0 ? <SkeletonRows /> : executions.length ? executions.map((run) => {
+          const leadResult = extractLeadQualification(run.output);
+          const emailDraft = extractEmailDraft(run.output, run.nodes);
+          const monitorReport = extractWebsiteMonitor(run.output, run.nodes);
+          const invoiceResult = extractInvoiceResult(run.output, run.nodes);
+          const isExpanded = expandedId === run.id;
+          const badgeTone = leadResult?.classification?.toLowerCase();
+          const hasOutput = Boolean(run.output && Object.keys(run.output).length > 0);
+          const canExpand = Boolean(leadResult || emailDraft || monitorReport || invoiceResult || hasOutput || (run.nodes || []).length > 0);
+          return (
+            <div className="activity-item" key={run.id}>
+              <article className="activity-row">
+                <span className={`activity-icon activity-icon--${run.status}`}>{run.status === 'succeeded' ? '✓' : run.status === 'failed' ? '!' : '◷'}</span>
+                <div className="activity-main">
+                  <strong>{run.workflow_name || workflows.find((item) => item.id === run.workflow_id)?.name || 'Workflow'}</strong>
+                  <span>
+                    Run #{run.id} · {formatDate(run.created_at)}
+                    {leadResult && ` · ${leadResult.customer?.customer_name || 'Unnamed lead'}${leadResult.customer?.company_name ? ` (${leadResult.customer.company_name})` : ''} · Rule-based`}
+                    {emailDraft && !monitorReport && ` · ${emailDraft.category_label || 'Email preview'}${emailDraft.tone ? ` · ${emailDraft.tone}` : ''}${emailDraft.template_generated ? ' · Template-generated' : ''}`}
+                    {monitorReport && ` · ${monitorReport.url} · ${monitorReport.uptime_percentage}% uptime`}
+                    {invoiceResult && ` · ${invoiceResult.invoice_number || invoiceResult.filename}${invoiceResult.vendor ? ` (${invoiceResult.vendor})` : ''}`}
+                  </span>
+                  {run.error && <small className="error-text">{run.error}</small>}
+                </div>
+                {leadResult && (
+                  <span className={`lead-badge lead-badge--${badgeTone}`}>
+                    {leadResult.classification} · {leadResult.lead_score}/100
+                  </span>
+                )}
+                {monitorReport && (
+                  <span className={`monitor-status-badge ${monitorReport.is_up ? 'monitor-status-badge--up' : 'monitor-status-badge--down'}`}>
+                    {monitorReport.is_up ? 'UP' : 'DOWN'} · {monitorReport.response_time_ms} ms
+                  </span>
+                )}
+                {invoiceResult && (
+                  <span className={`invoice-badge ${invoiceResult.calculation_valid ? 'invoice-badge--valid' : 'invoice-badge--invalid'}`}>
+                    {invoiceResult.is_duplicate ? 'Duplicate' : invoiceResult.calculation_valid ? 'Valid' : 'Mismatch'}
+                  </span>
+                )}
+                {emailDraft && !monitorReport && (
+                  <span className={`provider-label ${emailDraft.template_generated ? 'provider-label--template_engine' : 'provider-label--mock'}`}>
+                    {emailDraft.template_name || 'Email preview'}
+                  </span>
+                )}
+                <span className={`status-pill status-pill--${run.status}`}>{run.status}</span>
+                <span className="activity-duration">{run.duration_ms == null ? '—' : `${run.duration_ms} ms`}</span>
+                {canExpand && (
+                  <button
+                    className="button button--quiet"
+                    type="button"
+                    onClick={() => setExpandedId(isExpanded ? null : run.id)}
+                  >
+                    {isExpanded ? 'Hide details' : (monitorReport ? 'View monitor' : invoiceResult ? 'View invoice' : emailDraft ? 'View draft' : leadResult ? 'View report' : 'View details')}
+                  </button>
+                )}
+              </article>
+              {isExpanded && (
+                <div className="activity-expanded">
+                  {(run.nodes || []).length > 0 && (
+                    <div className="execution-nodes activity-nodes">
+                      {run.nodes.map((node) => (
+                        <div className={`execution-node execution-node--${node.status}`} key={node.node_id} title={node.error || ''}>
+                          <strong>{node.node_id}</strong>
+                          <span className={`status-pill status-pill--${node.status}`}>{node.status}</span>
+                          {node.duration_ms != null && <span>{node.duration_ms} ms</span>}
+                          {node.attempts > 1 && <span className="attempt-tag">{node.attempts} attempts</span>}
+                          {node.output?.provider === 'rule_based' && <span className="node-mode-tag node-mode-tag--local">Rule-based</span>}
+                          {node.output?.provider === 'template_engine' && <span className="node-mode-tag node-mode-tag--template">Template</span>}
+                          {node.output?.provider === 'http_monitor' && <span className="node-mode-tag node-mode-tag--local">Live HTTP</span>}
+                          {node.output?.provider === 'pymupdf' && <span className="node-mode-tag node-mode-tag--template">PyMuPDF</span>}
+                          {node.output?.simulated && <span className="simulated-tag">Simulated</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {leadResult && (
+                    <LeadQualificationDashboard
+                      result={leadResult}
+                      executionId={run.id}
+                      workflowName={run.workflow_name}
+                      createdAt={run.created_at}
+                      notify={notify}
+                    />
+                  )}
+                  {monitorReport && (
+                    <WebsiteMonitorDashboard
+                      report={monitorReport}
+                      workflowId={run.workflow_id}
+                      notify={notify}
+                    />
+                  )}
+                  {invoiceResult && (
+                    <InvoiceProcessingDashboard
+                      invoice={invoiceResult}
+                      notify={notify}
+                    />
+                  )}
+                  {emailDraft && !monitorReport && (
+                    <EmailDraftCard draft={emailDraft} notify={notify} />
+                  )}
+                  {hasOutput && (
+                    <details className="raw-json-section">
+                      <summary>View Raw JSON</summary>
+                      <pre className="execution-raw-json">{JSON.stringify(run.output, null, 2)}</pre>
+                    </details>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        }) : <EmptyState title="Nothing has run yet" body="Run a workflow to see its status and node-level execution history." />}
       </section>
     </>
   );

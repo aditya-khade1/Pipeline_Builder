@@ -41,3 +41,34 @@ export const signIn = async (path, payload) => {
 };
 
 export const signOut = () => clearSession();
+
+export const downloadFile = async (path, fallbackFilename) => {
+  const headers = new Headers();
+  const token = getAccessToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  let response;
+  try {
+    response = await fetch(`${API_URL}${path}`, { headers });
+  } catch {
+    throw new Error(`Cannot reach FlowPilot API at ${API_URL}. Start the backend and try again.`);
+  }
+  if (!response.ok) {
+    let message = `Download failed (${response.status})`;
+    try {
+      const body = await response.json();
+      message = body.detail || message;
+    } catch {
+      message = `Download failed (${response.status})`;
+    }
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+};

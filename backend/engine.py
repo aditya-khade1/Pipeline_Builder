@@ -9,11 +9,18 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.client import HTTPSConnection
 from typing import Any
-from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 
+import httpx
+from google import genai
+from google.genai import errors, types
 from sqlalchemy import select
 from database import Execution, NodeExecution, Workflow, WorkflowEdge, WorkflowNode
+from email_drafting import draft_email
+from invoice_processor import process_invoice_pdf
+from lead_qualification import qualify_lead
+from resume_analysis import analyze_resume
+from website_monitor import check_website_with_retries, record_check_and_build_report
 
 
 class WorkflowValidationError(ValueError):
@@ -107,6 +114,11 @@ def run_execution(execution_id: int) -> None:
         started = time.perf_counter()
         outputs: dict[str, Any] = {}
         external_input = json.loads(execution.input_data)
+        exec_context = {
+            "owner_id": execution.owner_id,
+            "workflow_id": workflow.id,
+            "execution_id": execution.id,
+        }
 
         try:
             for layer in layer_plan:
@@ -148,21 +160,25 @@ def run_execution(execution_id: int) -> None:
                         db.add(record)
                     if should_skip:
                         record.status = "skipped"
-                        record.input_data = json.dumps(values, default=str)
+                        record.input_data = json.dumps(
+                            _redact_upload_content(values), default=str
+                        )
                         record.output_data = "{}"
                         record.attempts = 0
                         outputs[node_id] = {"value": None, "_skipped": True}
                         db.commit()
                         continue
                     record.status = "running"
-                    record.input_data = json.dumps(values, default=str)
+                    record.input_data = json.dumps(
+                        _redact_upload_content(values), default=str
+                    )
                     db.commit()
                     jobs[node_id] = (node, values, record.id)
 
                 if jobs:
                     with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
                         futures = {
-                            node_id: pool.submit(_run_node_with_retry, job[0], job[1])
+                            node_id: pool.submit(_run_node_with_retry, job[0], job[1], exec_context)
                             for node_id, job in jobs.items()
                         }
                         results = {}
@@ -220,12 +236,12 @@ def run_execution(execution_id: int) -> None:
             db.commit()
 
 
-def _run_node_with_retry(node: dict, values: dict) -> dict:
+def _run_node_with_retry(node: dict, values: dict, context: dict | None = None) -> dict:
     attempts = min(max(int(node["data"].get("retries", 0)), 0), 3) + 1
     started = time.perf_counter()
     for attempt in range(attempts):
         try:
-            result = _run_node(node["type"], node["data"], values)
+            result = _run_node(node["type"], node["data"], values, context)
             result["_duration_ms"] = int((time.perf_counter() - started) * 1000)
             result["_attempts"] = attempt + 1
             return result
@@ -235,7 +251,18 @@ def _run_node_with_retry(node: dict, values: dict) -> dict:
     raise RuntimeError("Node exhausted retries.")
 
 
-def _run_node(node_type: str, data: dict, values: dict) -> dict:
+def _redact_upload_content(value: Any) -> Any:
+    if isinstance(value, dict):
+        if "filename" in value and "content_base64" in value:
+            return {**value, "content_base64": "[redacted]"}
+        return {key: _redact_upload_content(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_upload_content(item) for item in value]
+    return value
+
+
+def _run_node(node_type: str, data: dict, values: dict, context: dict | None = None) -> dict:
+    ctx = context or {}
     value = next(iter(values.values()), "")
     if node_type == "customInput":
         name = data.get("inputName", "input")
@@ -250,9 +277,46 @@ def _run_node(node_type: str, data: dict, values: dict) -> dict:
         )
         return {"value": rendered}
     if node_type == "llm":
+        task = data.get("task", "generate")
+        if task == "resume_analysis":
+            return {
+                "value": analyze_resume(
+                    values.get("resume", value),
+                    values.get("job_description", ""),
+                ),
+                "provider": "rule_based",
+                "simulated": False,
+                "task": task,
+            }
+        if task == "lead_qualification":
+            lead_input = values.get("lead", values.get("input", value))
+            return {
+                "value": qualify_lead(
+                    lead_input,
+                    scoring_config=data.get("scoringConfig"),
+                ),
+                "provider": "rule_based",
+                "simulated": False,
+                "task": task,
+            }
+        if task == "email_draft":
+            category = values.get("category", data.get("category"))
+            tone = values.get("tone", data.get("tone"))
+            template_index = values.get("template_index", data.get("templateIndex"))
+            prompt_input = values.get("prompt", values.get("email_request", values.get("input", value)))
+            return {
+                "value": draft_email(
+                    prompt_input,
+                    category=category,
+                    tone=tone,
+                    template_index=template_index,
+                ),
+                "provider": "template_engine",
+                "simulated": False,
+                "task": task,
+            }
         prompt = data.get("prompt") or str(value)
         prompt = prompt.replace("{{input}}", str(value))
-        task = data.get("task", "generate")
         provider = os.getenv("FLOWPILOT_AI_PROVIDER", "mock").lower()
         if provider == "gemini":
             return _gemini_ai(prompt, task)
@@ -264,13 +328,19 @@ def _run_node(node_type: str, data: dict, values: dict) -> dict:
         match = re.fullmatch(r"\s*([a-zA-Z_][\w.]*)\s*(==|!=|>=|<=|>|<|contains)\s*(.*?)\s*", expression)
         if not match:
             raise ValueError("Condition must use field ==, !=, >, >=, <, <=, or contains value.")
-        left = values.get(match.group(1), value)
+        field_name = match.group(1)
+        left = values.get(field_name, value)
+        if isinstance(value, dict) and field_name in value and field_name not in values:
+            left = value[field_name]
         right_text = match.group(3).strip().strip("'\"")
-        try:
-            right = float(right_text)
-            left = float(left)
-        except (TypeError, ValueError):
-            right = right_text
+        if isinstance(left, bool) and right_text.lower() in {"true", "false"}:
+            right: Any = right_text.lower() == "true"
+        else:
+            try:
+                right = float(right_text)
+                left = float(left)
+            except (TypeError, ValueError):
+                right = right_text
         operator = match.group(2)
         if operator == "==":
             passed = left == right
@@ -321,25 +391,113 @@ def _run_node(node_type: str, data: dict, values: dict) -> dict:
         if not os.getenv("FLOWPILOT_HTTP_ALLOWLIST"):
             return {"value": value, "simulated": True, "message": "Configure FLOWPILOT_HTTP_ALLOWLIST to enable this request."}
         return _public_http_request(data, values, value)
+    if node_type == "websiteMonitor":
+        target_url = values.get("url") or data.get("url") or (value if isinstance(value, str) else "")
+        approved_domains = values.get("approved_domains") if "approved_domains" in values else data.get("approvedDomains", "")
+        max_retries = values.get("max_retries", data.get("maxRetries", 3))
+        timeout_seconds = values.get("timeout_seconds", data.get("timeoutSeconds", 8))
+        alert_email = values.get("alert_email", data.get("alertEmail", ""))
+        check_result = check_website_with_retries(
+            str(target_url),
+            approved_domains=approved_domains,
+            max_retries=int(max_retries),
+            timeout_seconds=float(timeout_seconds),
+        )
+        report = record_check_and_build_report(
+            owner_id=ctx.get("owner_id"),
+            workflow_id=ctx.get("workflow_id"),
+            execution_id=ctx.get("execution_id"),
+            schedule_id=None,
+            check_result=check_result,
+            alert_email=str(alert_email or ""),
+        )
+        return {
+            "value": report,
+            "provider": "http_monitor",
+            "simulated": False,
+            "task": "website_monitor",
+            "is_up": report["is_up"],
+            "status_code": report["status_code"],
+            "response_time_ms": report["response_time_ms"],
+            "uptime_percentage": report["uptime_percentage"],
+            "alert_draft": report["alert_draft"],
+        }
+    if node_type == "invoiceProcessor":
+        invoice_input = values.get("invoice_pdf", values.get("invoice", value))
+        tolerance = float(data.get("tolerance", 1.0))
+        check_dups = bool(data.get("checkDuplicates", True))
+        result = process_invoice_pdf(
+            invoice_input,
+            owner_id=ctx.get("owner_id"),
+            workflow_id=ctx.get("workflow_id"),
+            execution_id=ctx.get("execution_id"),
+            tolerance=tolerance,
+            check_duplicates=check_dups,
+        )
+        return {
+            "value": result,
+            "provider": "pymupdf",
+            "simulated": False,
+            "task": "invoice_processing",
+            "calculation_valid": result["calculation_valid"],
+            "is_duplicate": result["is_duplicate"],
+            "total_amount": result["total_amount"],
+            "needs_review": (not result["calculation_valid"]) or result["is_duplicate"] or bool(result["missing_fields"]),
+        }
     if node_type == "email":
+        if isinstance(value, dict) and value.get("type") == "email_draft":
+            return {"value": value, "simulated": False, "sent": False}
+        if isinstance(value, dict) and isinstance(value.get("email"), dict):
+            return {"value": value, "simulated": False, "sent": False}
+        if isinstance(value, dict) and value.get("alert_draft"):
+            return {"value": value["alert_draft"], "simulated": False, "sent": False}
         return {
             "value": {"to": data.get("to", ""), "subject": data.get("subject", "Draft"), "body": str(value)},
-            "simulated": True,
+            "simulated": False,
             "sent": False,
         }
     if node_type == "approval":
-        return {"value": value, "simulated": True, "approved": True}
+        needs_manual = bool(
+            isinstance(value, dict)
+            and (
+                value.get("type") == "invoice_processing"
+                or value.get("is_duplicate")
+                or value.get("calculation_valid") is False
+            )
+        )
+        return {
+            "value": {
+                "review_status": "pending_review" if needs_manual else "approved",
+                "requires_manual_review": needs_manual,
+                "invoice_id": value.get("invoice_id") if isinstance(value, dict) else None,
+            } if isinstance(value, dict) and value.get("type") == "invoice_processing" else value,
+            "simulated": False,
+            "approved": not needs_manual,
+        }
     if node_type == "customOutput":
         return {"value": value}
     raise ValueError(f"Unsupported node type: {node_type}")
 
 
-def _mock_ai(prompt: str, task: str) -> str:
+def _mock_ai(prompt: str, task: str) -> str | dict:
     clean = " ".join(prompt.split())
     if task == "classify_email":
         text = clean.lower()
-        category = "support" if any(term in text for term in ("help", "issue", "problem", "error")) else "general"
-        return json.dumps({"category": category, "simulated": True})
+        rules = (
+            ("refund", ("refund", "reimburse", "money back", "return my money")),
+            ("complaint", ("complaint", "unacceptable", "disappointed", "poor service", "dissatisfied", "frustrated", "unfair")),
+            ("technical_support", ("can't log in", "cannot log in", "unable to log in", "not working", "broken", "error", "bug", "crash", "issue", "problem", "troubleshoot", "reset password", "support", "help")),
+            ("billing", ("billing", "invoice", "charged", "charge", "payment", "receipt", "subscription", "renewal", "transaction")),
+            ("sales", ("pricing", "price", "quote", "demo", "buy", "purchase", "interested in", "trial", "upgrade", "sales")),
+        )
+        category = "general"
+        for candidate, terms in rules:
+            if any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text) for term in terms):
+                category = candidate
+                break
+        return {"category": category, "simulated": True}
+    if task == "support_reply":
+        return f"Simulated support reply: We understand your concern about {clean[:200]}."
     if task == "sentiment":
         text = clean.lower()
         sentiment = "positive" if any(word in text for word in ("great", "love", "excellent", "thanks")) else "negative" if any(word in text for word in ("bad", "broken", "angry", "hate")) else "neutral"
@@ -356,35 +514,86 @@ def _gemini_ai(prompt: str, task: str) -> dict:
     if not api_key:
         raise ValueError("GEMINI_API_KEY is required when FLOWPILOT_AI_PROVIDER=gemini.")
     instruction = {
-        "classify_email": "Classify the email as support, sales, or general. Return a concise JSON object.",
+        "classify_email": "Classify the customer email into exactly one category: billing, refund, technical_support, complaint, sales, or general. Return only the category in the required JSON format.",
+        "support_reply": "Write a concise, empathetic customer support reply that addresses the message. Do not claim an action was taken or invent account details, policies, or refund eligibility; ask for needed information when appropriate.",
         "sentiment": "Analyze the sentiment and return a concise JSON object.",
         "summarize": "Summarize the provided text faithfully and concisely.",
         "extract": "Extract key information from the provided text as a concise JSON object.",
     }.get(task, "Answer the prompt helpfully and concisely.")
-    model = os.getenv("FLOWPILOT_GEMINI_MODEL", "gemini-2.5-flash")
-    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    request = Request(
-        f"{endpoint}?{urlencode({'key': api_key})}",
-        data=json.dumps({"contents": [{"parts": [{"text": f"{instruction}\n\n{prompt}"}]}]}).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urlopen(request, timeout=20) as response:
-        result = json.loads(response.read(1_000_000))
-    candidates = result.get("candidates", [])
-    if not candidates:
-        raise ValueError("Gemini returned no response candidates.")
-    text = "".join(part.get("text", "") for part in candidates[0].get("content", {}).get("parts", []))
-    usage = result.get("usageMetadata", {})
+    model = os.getenv("FLOWPILOT_GEMINI_MODEL", "gemini-3.5-flash-lite")
+    config = {"system_instruction": instruction}
+    if task == "classify_email":
+        config.update(
+            {
+                "response_mime_type": "application/json",
+                "response_schema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "category": {"type": "STRING", "enum": ["billing", "refund", "technical_support", "complaint", "sales", "general"]}
+                    },
+                    "required": ["category"],
+                },
+            }
+        )
+    started = time.perf_counter()
+    try:
+        with genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=30_000),
+        ) as client:
+            response = client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=types.GenerateContentConfig(**config),
+            )
+    except errors.APIError as exc:
+        if exc.code == 429:
+            message = "Gemini quota or rate limit exceeded. Check API quota and billing."
+        elif exc.code in (400, 401, 403):
+            message = "Gemini rejected the API key or request. Check the key, model, and project access."
+        elif exc.code == 404:
+            message = f"Gemini model '{model}' was not found. Check FLOWPILOT_GEMINI_MODEL."
+        elif exc.code in (408, 504):
+            message = "Gemini API request timed out."
+        else:
+            message = f"Gemini API request failed with HTTP {exc.code}."
+        raise ValueError(message) from None
+    except httpx.TimeoutException:
+        raise ValueError("Gemini API request timed out after 30 seconds.") from None
+    except httpx.RequestError:
+        raise ValueError("Could not connect to the Gemini API.") from None
+
+    text = response.text
+    if not text or not text.strip():
+        raise ValueError("Gemini returned an empty response.")
+    value: Any = text.strip()
+    if task == "classify_email":
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            raise ValueError("Gemini returned an invalid classification response.") from None
+        if not isinstance(value, dict) or value.get("category") not in {
+            "billing",
+            "refund",
+            "technical_support",
+            "complaint",
+            "sales",
+            "general",
+        }:
+            raise ValueError("Gemini returned an unsupported email classification.")
+    usage = response.usage_metadata
+    duration_ms = int((time.perf_counter() - started) * 1000)
     return {
-        "value": text,
+        "value": value,
         "provider": "gemini",
+        "model": model,
         "simulated": False,
         "task": task,
+        "duration_ms": duration_ms,
         "token_usage": {
-            "prompt": usage.get("promptTokenCount", 0),
-            "completion": usage.get("candidatesTokenCount", 0),
-            "total": usage.get("totalTokenCount", 0),
+            "prompt": getattr(usage, "prompt_token_count", 0) or 0,
+            "completion": getattr(usage, "candidates_token_count", 0) or 0,
+            "total": getattr(usage, "total_token_count", 0) or 0,
         },
     }
 

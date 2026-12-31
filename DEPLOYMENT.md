@@ -41,7 +41,7 @@ PostgreSQL in Compose is a lightweight development service, not a recommendation
 | `FLOWPILOT_DATABASE_URL` | Local SQLite file | SQLAlchemy URL; PostgreSQL support uses `postgresql+psycopg://...` |
 | `FLOWPILOT_JWT_SECRET` | Random process-local key | HS256 signing key; configure a long random stable value for deployments |
 | `FLOWPILOT_AI_PROVIDER` | `mock` | `mock` or `gemini` |
-| `FLOWPILOT_GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model name when the provider is enabled |
+| `FLOWPILOT_GEMINI_MODEL` | `gemini-3.5-flash-lite` | Stable Gemini text model when the provider is enabled |
 | `GEMINI_API_KEY` | Unset | Required only when explicitly selecting Gemini |
 | `FLOWPILOT_HTTP_ALLOWLIST` | Empty | Comma-separated exact hostnames permitted for outbound HTTPS nodes |
 | `POSTGRES_USER` | `flowpilot` | Optional Compose PostgreSQL profile user |
@@ -49,6 +49,8 @@ PostgreSQL in Compose is a lightweight development service, not a recommendation
 | `REACT_APP_API_URL` | `http://localhost:8000` | Browser-visible API URL, compiled into the frontend bundle |
 
 Keep real values in an untracked `.env` or a managed secret store. A frontend `REACT_APP_*` value is public once built and must never contain credentials.
+
+The local backend loads the repository-root `.env` with `python-dotenv`; Docker Compose passes the same values into the container. Gemini uses the official `google-genai` SDK. API errors, including invalid credentials, timeouts, and quota limits, fail the workflow instead of falling back to mock output.
 
 ## GitHub Actions
 

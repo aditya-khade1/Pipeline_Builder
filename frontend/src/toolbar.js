@@ -5,6 +5,8 @@ const items = [
   { type: 'text', label: 'Text input', tone: 'text' },
   { type: 'llm', label: 'AI agent', tone: 'llm' },
   { type: 'api', label: 'HTTP request', tone: 'api' },
+  { type: 'websiteMonitor', label: 'Web monitor', tone: 'api' },
+  { type: 'invoiceProcessor', label: 'Invoice PDF', tone: 'filter' },
   { type: 'condition', label: 'If / else', tone: 'condition' },
   { type: 'filter', label: 'Transform', tone: 'filter' },
   { type: 'delay', label: 'Delay', tone: 'delay' },

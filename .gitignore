@@ -12,3 +12,4 @@ frontend/build/
 .env.*
 !.env.example
 !.env.template
+.vscode/flowpilot-*.pid

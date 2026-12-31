@@ -12,6 +12,7 @@ FlowPilot is a self-hostable visual workflow builder based on the original Pipel
 - Execute independent DAG layers concurrently, pass node outputs along edges, record node status/input/output/duration, retry a failing node, and reuse an idempotency key.
 - Run mock AI tasks without paid credentials. Mock output is labeled as simulated. Gemini can be opted into with environment variables.
 - Use sample templates for customer support, resume screening, sales qualification, email drafting, and document summaries. Email is a draft only; it is never sent.
+- The Resume Screening Assistant compares a pasted or uploaded PDF, DOCX, or TXT resume with a separate job description using a local skill catalogue; it shows text evidence, requirements without evidence, and interview questions, and downloads a report without scoring or ranking candidates.
 - Run local development on frontend port 5173 and API port 8000. The default database is a local SQLite file.
 
 ## Local setup (Windows PowerShell)
@@ -81,7 +82,7 @@ Open [http://localhost:5173](http://localhost:5173). The compose default stores 
 | --- | --- |
 | Manual trigger / input | Reads the run input or the configured sample value |
 | Text input | Renders `{{variable}}` tokens using connected values |
-| AI agent | Mock generation, email classification, sentiment, summary, or extraction; Gemini is opt-in |
+| AI agent | Mock generation, email classification, customer support replies, sentiment, summary, or extraction; resume analysis runs locally with explicit skill evidence; Gemini is opt-in for supported AI tasks |
 | HTTP request | Simulated unless a hostname is explicitly allowlisted; HTTPS/public-IP checks apply |
 | If / else | Evaluates a small comparison expression and skips the unselected branch |
 | Transform | Trim, uppercase, lowercase, JSON parse, or text length |

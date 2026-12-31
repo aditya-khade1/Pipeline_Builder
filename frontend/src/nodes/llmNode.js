@@ -25,6 +25,10 @@ export const LLMNode = ({ id, data }) => {
           options={[
             { value: 'generate', label: 'Text generation' },
             { value: 'classify_email', label: 'Email classification' },
+            { value: 'support_reply', label: 'Customer support reply' },
+            { value: 'resume_analysis', label: 'Resume analysis (rule-based)' },
+            { value: 'lead_qualification', label: 'Lead qualification (rule-based)' },
+            { value: 'email_draft', label: 'Email drafting (template-based)' },
             { value: 'sentiment', label: 'Sentiment analysis' },
             { value: 'summarize', label: 'Summarization' },
             { value: 'extract', label: 'Information extraction' },
@@ -35,7 +39,15 @@ export const LLMNode = ({ id, data }) => {
         Prompt
         <NodeTextarea id={`${id}-prompt`} value={prompt} onChange={setPrompt} rows={3} />
       </NodeLabel>
-      <p className="vs-node__hint">Mock provider returns clearly labeled simulated output.</p>
+      <p className="vs-node__hint">
+        {task === 'resume_analysis'
+          ? 'Runs locally with explicit skill evidence; no AI provider is called.'
+          : task === 'lead_qualification'
+            ? 'Runs locally using rule-based BANT scoring; no AI provider is called.'
+            : task === 'email_draft'
+              ? 'Runs locally with Jinja2 templates; no AI provider is called and no email is sent.'
+              : 'Responses show the configured provider and whether they are simulated.'}
+      </p>
     </BaseNode>
   );
 };

@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, event
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 
@@ -174,3 +174,94 @@ class AuditLog(Base):
     resource_id: Mapped[str] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     success: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class MonitorSchedule(Base):
+    __tablename__ = "monitor_schedules"
+    __table_args__ = (
+        Index("ix_monitor_schedules_owner_url", "owner_id", "url"),
+        Index("ix_monitor_schedules_due", "enabled", "next_check_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(2048))
+    approved_domains: Mapped[str] = mapped_column(Text, default="")
+    interval_seconds: Mapped[int] = mapped_column(Integer, default=300)
+    timeout_seconds: Mapped[float] = mapped_column(Float, default=8.0)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MonitorCheck(Base):
+    __tablename__ = "monitor_checks"
+    __table_args__ = (Index("ix_monitor_checks_owner_url_time", "owner_id", "url", "checked_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey("workflows.id", ondelete="SET NULL"), nullable=True)
+    schedule_id: Mapped[int | None] = mapped_column(ForeignKey("monitor_schedules.id", ondelete="SET NULL"), nullable=True)
+    execution_id: Mapped[int | None] = mapped_column(ForeignKey("executions.id", ondelete="SET NULL"), nullable=True)
+    url: Mapped[str] = mapped_column(String(2048))
+    is_up: Mapped[bool] = mapped_column(Boolean)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_time_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MonitorIncident(Base):
+    __tablename__ = "monitor_incidents"
+    __table_args__ = (Index("ix_monitor_incidents_owner_url_status", "owner_id", "url", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey("workflows.id", ondelete="SET NULL"), nullable=True)
+    url: Mapped[str] = mapped_column(String(2048))
+    status: Mapped[str] = mapped_column(String(24), default="open")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failure_count: Mapped[int] = mapped_column(Integer, default=1)
+    last_status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alert_subject: Mapped[str] = mapped_column(String(300), default="")
+    alert_body: Mapped[str] = mapped_column(Text, default="")
+
+
+class InvoiceRecord(Base):
+    __tablename__ = "invoice_records"
+    __table_args__ = (Index("ix_invoice_records_owner_vendor_num", "owner_id", "vendor_normalized", "invoice_number_normalized"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    workflow_id: Mapped[int | None] = mapped_column(ForeignKey("workflows.id", ondelete="SET NULL"), nullable=True)
+    execution_id: Mapped[int | None] = mapped_column(ForeignKey("executions.id", ondelete="SET NULL"), nullable=True)
+    filename: Mapped[str] = mapped_column(String(260), default="invoice.pdf")
+    invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    invoice_number_normalized: Mapped[str] = mapped_column(String(120), default="")
+    vendor: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    vendor_normalized: Mapped[str] = mapped_column(String(240), default="")
+    invoice_date: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    gstin: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), default="INR")
+    subtotal: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tax_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tax_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    calculated_total: Mapped[float | None] = mapped_column(Float, nullable=True)
+    difference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    calculation_valid: Mapped[bool] = mapped_column(Boolean, default=False)
+    validation_notes: Mapped[str] = mapped_column(Text, default="[]")
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
+    duplicate_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_status: Mapped[str] = mapped_column(String(24), default="pending_review")
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    extracted_text_preview: Mapped[str] = mapped_column(Text, default="")
+    raw_fields_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
